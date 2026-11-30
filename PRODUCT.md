@@ -69,7 +69,8 @@ of providers.
 - A provider with no sign-in on the machine is left out. A provider whose
   fetch fails shows its error in place of its bars.
 - Each quota has a short label ("5h", "week", "pro"), a used fraction and an
-  optional reset time. Bars show what is *left*.
+  optional reset time. Bars show what is *left*. Week bars carry a tick per
+  day, month bars a tick per week, so a fill can also be read in days or weeks.
 - The tray icon shows one bar per provider: what is left of its tightest quota.
   On macOS it is a template image tinted by the system; elsewhere bars are
   coloured by level.

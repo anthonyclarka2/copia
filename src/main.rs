@@ -159,21 +159,109 @@ fn place(window: &WebviewWindow, shared: &Shared) {
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
+#[derive(Clone, Copy)]
+struct LogicalMonitor {
+    left: f64,
+    top: f64,
+    right: f64,
+    bottom: f64,
+    scale: f64,
+}
+
+#[cfg(any(target_os = "macos", test))]
+impl LogicalMonitor {
+    fn contains(&self, x: f64, y: f64) -> bool {
+        x >= self.left && x < self.right && y >= self.top && y < self.bottom
+    }
+}
+
+/// Find the scale factor tray-icon used to produce `position` and `size` on macOS.
+/// Dividing the raw rect by each monitor's own scale finds every display whose
+/// logical bounds contain its centre. When a mixed-scale layout creates an overlap
+/// (for instance, a 2x Retina display `[0, 1512)` beside a 1x display `[1512, 3432)`
+/// gives raw x in `[1512, 3024)` that falls inside both displays under their own
+/// scales), pick the candidate closest to the cursor (or closest to a 24pt menubar
+/// height if the cursor position is unavailable).
+#[cfg(any(target_os = "macos", test))]
+fn macos_tray_scale(
+    position: (f64, f64),
+    size: (f64, f64),
+    monitors: &[LogicalMonitor],
+    cursor_logical: Option<(f64, f64)>,
+    fallback_scale: f64,
+) -> f64 {
+    let raw_cx = position.0 + size.0 / 2.0;
+    let raw_cy = position.1 + size.1 / 2.0;
+    let matches: Vec<&LogicalMonitor> = monitors
+        .iter()
+        .filter(|m| m.scale > 0.0 && m.contains(raw_cx / m.scale, raw_cy / m.scale))
+        .collect();
+
+    if matches.len() == 1 {
+        return matches[0].scale;
+    }
+    if matches.len() > 1 {
+        let best = if let Some((mx, my)) = cursor_logical {
+            matches.into_iter().min_by(|a, b| {
+                let da = (raw_cx / a.scale - mx).hypot(raw_cy / a.scale - my);
+                let db = (raw_cx / b.scale - mx).hypot(raw_cy / b.scale - my);
+                da.total_cmp(&db)
+            })
+        } else {
+            matches.into_iter().min_by(|a, b| {
+                let ha = (size.1 / a.scale - 24.0).abs();
+                let hb = (size.1 / b.scale - 24.0).abs();
+                ha.total_cmp(&hb)
+            })
+        };
+        if let Some(m) = best {
+            return m.scale;
+        }
+    }
+    fallback_scale
+}
+
 fn tray_anchor(app: &AppHandle, rect: &tauri::Rect) -> Anchor {
     let position = rect.position.to_physical::<f64>(1.0);
     let size = rect.size.to_physical::<f64>(1.0);
 
     #[cfg(target_os = "macos")]
     {
-        let primary = app.primary_monitor().ok().flatten();
-        let primary_scale = primary.as_ref().map(|m| m.scale_factor()).unwrap_or(1.0);
-        let scale = app
-            .cursor_position()
+        let primary_scale = app
+            .primary_monitor()
             .ok()
-            .and_then(|c| app.monitor_from_point(c.x / primary_scale, c.y / primary_scale).ok().flatten())
-            .or(primary)
+            .flatten()
             .map(|m| m.scale_factor())
             .unwrap_or(1.0);
+        let monitors: Vec<LogicalMonitor> = app
+            .available_monitors()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|m| {
+                let s = m.scale_factor();
+                let left = m.position().x as f64 / s;
+                let top = m.position().y as f64 / s;
+                LogicalMonitor {
+                    left,
+                    top,
+                    right: left + m.size().width as f64 / s,
+                    bottom: top + m.size().height as f64 / s,
+                    scale: s,
+                }
+            })
+            .collect();
+        let cursor_logical = app
+            .cursor_position()
+            .ok()
+            .map(|c| (c.x / primary_scale, c.y / primary_scale));
+        let scale = macos_tray_scale(
+            (position.x, position.y),
+            (size.width, size.height),
+            &monitors,
+            cursor_logical,
+            primary_scale,
+        );
         Anchor {
             centre_x: (position.x + size.width / 2.0) / scale,
             top: position.y / scale,
@@ -399,6 +487,61 @@ mod tests {
         let bottom_tray = Anchor { centre_x: 1700.0, top: 1032.0, bottom: 1080.0 };
         let (x, y) = popover_origin(Some(bottom_tray), (0.0, 0.0, 1920.0, 1080.0), (320.0, 250.0), 8.0);
         assert_eq!((x, y), (1540.0, 778.0));
+    }
+
+    #[test]
+    fn macos_tray_scale_picks_status_item_display_without_cursor_when_unambiguous() {
+        let left_2x = LogicalMonitor { left: -1512.0, top: 0.0, right: 0.0, bottom: 982.0, scale: 2.0 };
+        let main_1x = LogicalMonitor { left: 0.0, top: 0.0, right: 1920.0, bottom: 1080.0, scale: 1.0 };
+        let monitors = [left_2x, main_1x];
+
+        // Status item at logical (-300, 0) on the 2x left display -> raw (-600, 0).
+        // Even with no cursor position, or cursor already on main_1x, only left_2x matches.
+        assert_eq!(
+            macos_tray_scale((-620.0, 0.0), (40.0, 48.0), &monitors, None, 1.0),
+            2.0
+        );
+        assert_eq!(
+            macos_tray_scale((-620.0, 0.0), (40.0, 48.0), &monitors, Some((100.0, 10.0)), 1.0),
+            2.0
+        );
+    }
+
+    #[test]
+    fn macos_tray_scale_disambiguates_mixed_scale_overlap_even_across_boundary() {
+        let primary_2x = LogicalMonitor { left: 0.0, top: 0.0, right: 1512.0, bottom: 982.0, scale: 2.0 };
+        let secondary_1x = LogicalMonitor { left: 1512.0, top: 0.0, right: 3432.0, bottom: 1080.0, scale: 1.0 };
+        let monitors = [primary_2x, secondary_1x];
+
+        // Click near right edge of primary_2x (logical x = 1400 -> raw x = 2800),
+        // while cursor has already crossed onto secondary_1x at x = 1520.
+        // Dividing raw x=2800 by 2.0 gives 1400 (distance 120pt); dividing by 1.0 gives 2800 (distance 1280pt).
+        assert_eq!(
+            macos_tray_scale((2780.0, 0.0), (40.0, 48.0), &monitors, Some((1520.0, 12.0)), 2.0),
+            2.0
+        );
+
+        // Click near left edge of secondary_1x (logical x = 1600 -> raw x = 1600),
+        // while cursor has crossed onto primary_2x at x = 1500.
+        // Dividing raw x=1600 by 1.0 gives 1600 (distance 100pt); dividing by 2.0 gives 800 (distance 700pt).
+        assert_eq!(
+            macos_tray_scale((1580.0, 0.0), (40.0, 24.0), &monitors, Some((1500.0, 12.0)), 2.0),
+            1.0
+        );
+
+        // Fallback without cursor_position: menubar height disambiguates (24px vs 48px/74px).
+        assert_eq!(
+            macos_tray_scale((1580.0, 0.0), (40.0, 24.0), &monitors, None, 2.0),
+            1.0
+        );
+        assert_eq!(
+            macos_tray_scale((2780.0, 0.0), (40.0, 48.0), &monitors, None, 1.0),
+            2.0
+        );
+        assert_eq!(
+            macos_tray_scale((2780.0, 0.0), (40.0, 74.0), &monitors, None, 1.0),
+            2.0
+        );
     }
 }
 

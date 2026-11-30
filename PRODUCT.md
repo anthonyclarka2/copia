@@ -104,10 +104,11 @@ of providers.
   macOS (universal) and Linux, plus SHA-256 checksums.
 - Verified by use: macOS on Apple silicon; Claude and Codex against live
   accounts (22 November 2026), Antigravity (24 November 2026, agy 1.5.16) and
-  OpenCode Go (27 November 2026, opencode 2.4.1).
-- Not verified: Windows, Linux and Intel Macs have never been run by anyone.
-  Any claim that Copia "works with" one of these must carry that caveat until
-  it is confirmed.
+  OpenCode Go via the v2 CLI (27 November 2026, opencode 2.4.1).
+- Not verified: Windows, Linux and Intel Macs have never been run by anyone,
+  and OpenCode Go's `OPENCODE_API_KEY` / legacy `auth.json` HTTP path has not
+  been run against a live key. Any claim that Copia "works with" one of these
+  must carry that caveat until it is confirmed.
 - Turned in on Rainshare on 22 November 2026; not yet marked done by the
   person who asked.
 - No users beyond the maintainer, testimonials, download numbers or benchmarks

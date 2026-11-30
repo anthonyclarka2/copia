@@ -804,8 +804,11 @@ fn find_agy() -> Result<Option<PathBuf>, String> {
     find_agy_in(override_path.as_deref(), path_var.as_deref(), home.as_deref(), &fallbacks)
 }
 
-fn find_agy_in(
+fn find_cli_in(
+    override_var: &str,
+    cli_name: &str,
     override_path: Option<&std::ffi::OsStr>,
+    exe_names: &[&str],
     path_var: Option<&std::ffi::OsStr>,
     home: Option<&Path>,
     fallbacks: &[PathBuf],
@@ -816,17 +819,18 @@ fn find_agy_in(
             _ => PathBuf::from(raw),
         };
         if !is_executable_file(&path) {
-            return Err("ANTIGRAVITY_CLI_PATH does not point to agy".into());
+            return Err(format!("{override_var} does not point to {cli_name}"));
         }
         return Ok(Some(std::fs::canonicalize(&path).unwrap_or(path)));
     }
 
-    let exe = if cfg!(windows) { "agy.exe" } else { "agy" };
     if let Some(path_var) = path_var {
         for dir in std::env::split_paths(path_var) {
-            let candidate = dir.join(exe);
-            if is_executable_file(&candidate) {
-                return Ok(Some(std::fs::canonicalize(&candidate).unwrap_or(candidate)));
+            for exe in exe_names {
+                let candidate = dir.join(exe);
+                if is_executable_file(&candidate) {
+                    return Ok(Some(std::fs::canonicalize(&candidate).unwrap_or(candidate)));
+                }
             }
         }
     }
@@ -835,6 +839,16 @@ fn find_agy_in(
         .iter()
         .find(|p| is_executable_file(p))
         .map(|p| std::fs::canonicalize(p).unwrap_or_else(|_| p.clone())))
+}
+
+fn find_agy_in(
+    override_path: Option<&std::ffi::OsStr>,
+    path_var: Option<&std::ffi::OsStr>,
+    home: Option<&Path>,
+    fallbacks: &[PathBuf],
+) -> Result<Option<PathBuf>, String> {
+    let exe_names: &[&str] = if cfg!(windows) { &["agy.exe"] } else { &["agy"] };
+    find_cli_in("ANTIGRAVITY_CLI_PATH", "agy", override_path, exe_names, path_var, home, fallbacks)
 }
 
 fn is_executable_file(path: &Path) -> bool {
@@ -855,9 +869,9 @@ fn is_executable_file(path: &Path) -> bool {
     }
 }
 
-/// Private temporary directory used as `current_dir` for `agy` (and on Unix
-/// to hold failing `open`/`xdg-open` stubs as defense-in-depth against
-/// background browser launches).
+/// Private temporary directory used as `current_dir` for CLI probes (`agy`
+/// and `opencode`), and on Unix to hold failing `open`/`xdg-open` stubs as
+/// defense-in-depth against background browser launches.
 struct ProbeDir(PathBuf);
 
 impl ProbeDir {
@@ -874,7 +888,7 @@ impl ProbeDir {
             let seq = SEQ.fetch_add(1, Ordering::Relaxed);
             let r1 = RandomState::new().hash_one(seq);
             let r2 = RandomState::new().hash_one((pid, seq));
-            let path = base.join(format!("copia-agy-{r1:016x}{r2:016x}"));
+            let path = base.join(format!("copia-probe-{r1:016x}{r2:016x}"));
             #[cfg(unix)]
             let create_res = {
                 use std::os::unix::fs::DirBuilderExt;
@@ -1023,50 +1037,55 @@ fn antigravity_reset(value: &Value) -> Option<Value> {
 
 // ----------------------------------------------------------- OpenCode Go ---
 
-/// Find the `opencode` CLI: `PATH` first, then the folders a GUI app on
-/// macOS (which starts with a minimal `PATH`) would otherwise miss.
-fn find_opencode() -> Option<PathBuf> {
+const OPENCODE_VERSION_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Find the `opencode` CLI: `$OPENCODE_CLI_PATH` first, then `PATH`, then the
+/// folders a GUI app on macOS (which starts with a minimal `PATH`) or a
+/// user-local install on Windows would otherwise miss.
+fn find_opencode() -> Result<Option<PathBuf>, String> {
+    let override_path = std::env::var_os("OPENCODE_CLI_PATH");
     let path_var = std::env::var_os("PATH");
+    let home = dirs::home_dir();
 
     #[cfg(unix)]
-    let fallbacks: Vec<PathBuf> = {
-        let home = dirs::home_dir();
-        [
-            Some(PathBuf::from("/opt/homebrew/bin/opencode")),
-            Some(PathBuf::from("/usr/local/bin/opencode")),
-            home.as_ref().map(|home| home.join(".local/bin/opencode")),
-            home.as_ref().map(|home| home.join(".opencode/bin/opencode")),
-        ]
-        .into_iter()
-        .flatten()
-        .collect()
-    };
+    let fallbacks: Vec<PathBuf> = [
+        Some(PathBuf::from("/opt/homebrew/bin/opencode")),
+        Some(PathBuf::from("/usr/local/bin/opencode")),
+        home.as_ref().map(|home| home.join(".local/bin/opencode")),
+        home.as_ref().map(|home| home.join(".opencode/bin/opencode")),
+        home.as_ref().map(|home| home.join(".bun/bin/opencode")),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
     #[cfg(windows)]
-    let fallbacks: Vec<PathBuf> = dirs::data_local_dir()
-        .map(|dir| dir.join("Programs").join("opencode").join("opencode.exe"))
-        .into_iter()
-        .collect();
+    let fallbacks: Vec<PathBuf> = [
+        dirs::data_local_dir().map(|dir| dir.join("Programs").join("opencode").join("opencode.exe")),
+        home.as_ref().map(|home| home.join(".opencode").join("bin").join("opencode.exe")),
+        home.as_ref().map(|home| home.join(".bun").join("bin").join("opencode.exe")),
+        dirs::config_dir().map(|dir| dir.join("npm").join("opencode.cmd")),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
 
-    find_opencode_in(path_var.as_deref(), &fallbacks)
+    find_opencode_in(
+        override_path.as_deref(),
+        path_var.as_deref(),
+        home.as_deref(),
+        &fallbacks,
+    )
 }
 
 fn find_opencode_in(
+    override_path: Option<&std::ffi::OsStr>,
     path_var: Option<&std::ffi::OsStr>,
+    home: Option<&Path>,
     fallbacks: &[PathBuf],
-) -> Option<PathBuf> {
-    let exe = if cfg!(windows) { "opencode.exe" } else { "opencode" };
-    if let Some(path_var) = path_var {
-        for dir in std::env::split_paths(path_var) {
-            let candidate = dir.join(exe);
-            if is_executable_file(&candidate) {
-                return Some(std::fs::canonicalize(&candidate).unwrap_or(candidate));
-            }
-        }
-    }
-    fallbacks
-        .iter()
-        .find(|path| is_executable_file(path))
-        .map(|path| std::fs::canonicalize(path).unwrap_or_else(|_| path.clone()))
+) -> Result<Option<PathBuf>, String> {
+    let exe_names: &[&str] =
+        if cfg!(windows) { &["opencode.exe", "opencode.cmd"] } else { &["opencode"] };
+    find_cli_in("OPENCODE_CLI_PATH", "opencode", override_path, exe_names, path_var, home, fallbacks)
 }
 
 /// Endpoint and reply shape are OpenCode's documented ones
@@ -1082,11 +1101,11 @@ fn opencode_go() -> Fetched {
     // OpenCode v2 keeps credentials in a SQLite database Copia does not read,
     // and exposes Go usage through its own CLI.
     let mut cli_error = None;
-    if let Some(path) = find_opencode() {
+    if let Some(path) = find_opencode()? {
         match opencode_go_cli(&path) {
             Ok(Some(quotas)) => return Ok(Some(quotas)),
-            // The CLI is signed in but has no Go subscription; the legacy
-            // auth.json may still name one.
+            // The CLI is signed in without a Go subscription, or is an older
+            // version without `api get`; legacy auth.json may still name one.
             Ok(None) => {}
             Err(error) => cli_error = Some(error),
         }
@@ -1119,19 +1138,138 @@ fn opencode_go_cli(path: &Path) -> Fetched {
     // In a terminal (`copia --print`), leave the CLI in the terminal's
     // process group; see `run_limited`.
     let own_group = !std::io::stdin().is_terminal();
-    let command = vec![
-        path.to_string_lossy().into_owned(),
+    let probe = ProbeDir::create()?;
+    let env = [("OPENCODE_DISABLE_AUTOUPDATE", OsString::from("true"))];
+    let path_str = path.to_string_lossy().into_owned();
+
+    // Older `opencode` releases (< v2) lack `api get /api/experimental/usage/limits`;
+    // skip them cleanly instead of surfacing a CLI usage error.
+    let version_cmd = [path_str.clone(), "--version".into()];
+    let version_ok = run_limited_with(
+        &version_cmd,
+        OPENCODE_VERSION_TIMEOUT,
+        own_group,
+        &env,
+        Some(&probe.0),
+        false,
+        None,
+    )
+    .is_ok_and(|out| {
+        out.status.success() && opencode_is_v2_or_newer(&String::from_utf8_lossy(&out.stdout))
+    });
+    if !version_ok {
+        return Ok(None);
+    }
+
+    let command = [
+        path_str,
         "api".into(),
         "get".into(),
         "/api/experimental/usage/limits".into(),
     ];
-    let stdout = run_limited(&command, CUSTOM_TIMEOUT, own_group)?;
-    let reply: Value = serde_json::from_slice(&stdout)
-        .map_err(|error| format!("opencode output is not JSON: {error}"))?;
-    if reply["data"]["go"].is_object() {
-        Ok(Some(opencode_go_quotas(&reply)))
+    let result =
+        run_limited_with(&command, CUSTOM_TIMEOUT, own_group, &env, Some(&probe.0), true, None);
+    opencode_go_from_run(result, path)
+}
+
+fn opencode_is_v2_or_newer(output: &str) -> bool {
+    let Some(line) = output.lines().map(str::trim).find(|l| !l.is_empty()) else {
+        return false;
+    };
+    let mut parts = line.split_ascii_whitespace();
+    let Some(first) = parts.next() else {
+        return false;
+    };
+    let token = if first.eq_ignore_ascii_case("opencode") {
+        parts.next()
+    } else if first
+        .strip_prefix(['v', 'V'])
+        .unwrap_or(first)
+        .as_bytes()
+        .first()
+        .is_some_and(u8::is_ascii_digit)
+    {
+        Some(first)
     } else {
-        Ok(None)
+        None
+    };
+    let Some(version) = token else {
+        return false;
+    };
+    let version = version.strip_prefix(['v', 'V']).unwrap_or(version);
+    let mut segments = version.split('.');
+    let Some(Ok(major)) = segments.next().map(|s| s.parse::<u64>()) else {
+        return false;
+    };
+    let Some(minor) = segments.next() else {
+        return false;
+    };
+    !minor.is_empty() && minor.bytes().all(|b| b.is_ascii_digit()) && major >= 2
+}
+
+fn opencode_cli_unsupported(stderr: &str) -> bool {
+    let lower = stderr.to_ascii_lowercase();
+    [
+        "http 404",
+        "unknown command",
+        "unknown subcommand",
+        "unrecognized subcommand",
+        "no directory or command named",
+        "invalid command",
+    ]
+    .iter()
+    .any(|phrase| lower.contains(phrase))
+}
+
+fn opencode_go_from_run(result: Result<CommandOutput, RunError>, path: &Path) -> Fetched {
+    let path_str = path.to_string_lossy();
+    let strip_path = |msg: String| {
+        if path_str.is_empty() {
+            msg
+        } else {
+            msg.replace(path_str.as_ref(), "opencode")
+        }
+    };
+    match result {
+        Ok(out) if out.status.success() => {
+            let reply: Value = serde_json::from_slice(&out.stdout)
+                .map_err(|error| format!("opencode output is not JSON: {error}"))?;
+            opencode_go_cli_reply(&reply)
+        }
+        Ok(out) => {
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            if opencode_cli_unsupported(&stderr) {
+                return Ok(None);
+            }
+            let detail: String = stderr.split_whitespace().collect::<Vec<_>>().join(" ");
+            let detail: String = detail.chars().take(120).collect();
+            if detail.is_empty() {
+                Err(format!("opencode exited with {}", out.status))
+            } else {
+                Err(format!("opencode: {detail}"))
+            }
+        }
+        Err(RunError::TimedOut { .. }) => {
+            Err(format!("opencode took longer than {}s", CUSTOM_TIMEOUT.as_secs()))
+        }
+        Err(RunError::Failed(msg)) | Err(RunError::Interrupted(msg)) => Err(strip_path(msg)),
+    }
+}
+
+fn opencode_go_cli_reply(reply: &Value) -> Fetched {
+    let Some(data) = reply.as_object().and_then(|obj| obj.get("data")) else {
+        return Err("unexpected opencode reply".into());
+    };
+    match data {
+        Value::Null => Ok(None),
+        Value::Object(obj) => match obj.get("go") {
+            Some(Value::Object(_)) => Ok(Some(opencode_go_quotas(reply))),
+            Some(Value::Null) => Ok(None),
+            // OpenCode v2.4.1 omits `go` when a Console workspace has no Go subscription.
+            None if obj.contains_key("workspace") => Ok(None),
+            _ => Err("unexpected opencode reply".into()),
+        },
+        _ => Err("unexpected opencode reply".into()),
     }
 }
 
@@ -1830,13 +1968,109 @@ mod opencode_go_tests {
     }
 
     #[cfg(unix)]
-    fn fake_opencode(dir: &ProbeDir, payload: &Value) -> PathBuf {
+    fn fake_opencode_script(dir: &ProbeDir, body: &str) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
 
         let path = dir.0.join("opencode");
-        std::fs::write(&path, format!("#!/bin/sh\nprintf '%s' '{payload}'\n")).unwrap();
+        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
         path
+    }
+
+    #[cfg(unix)]
+    fn fake_opencode(dir: &ProbeDir, payload: &Value) -> PathBuf {
+        fake_opencode_script(
+            dir,
+            &format!(
+                "if [ \"$1\" = \"--version\" ]; then echo 'opencode v2.4.1'; exit 0; fi\nprintf '%s' '{payload}'"
+            ),
+        )
+    }
+
+    #[test]
+    fn opencode_version_check_accepts_v2_and_rejects_v1_or_unrelated() {
+        for ok in ["opencode v2.4.1\n", "opencode 2.0.0", "v2.4.1", "2.4.1", "opencode v3.0.0-rc.1"] {
+            assert!(opencode_is_v2_or_newer(ok), "expected v2+ for {ok:?}");
+        }
+        for bad in ["1.4.2", "opencode v1.9.0", "0.15.0", "other-tool 2.4.1", "", "opencode"] {
+            assert!(!opencode_is_v2_or_newer(bad), "expected non-v2 for {bad:?}");
+        }
+    }
+
+    #[test]
+    fn opencode_go_cli_reply_distinguishes_no_sub_from_unexpected_format() {
+        let with_go = json!({ "data": { "go": {
+            "rolling": { "percent": 10, "resetsAt": 1_795_527_276_960u64 }
+        }}});
+        assert_eq!(opencode_go_cli_reply(&with_go).unwrap().unwrap().len(), 1);
+
+        assert!(opencode_go_cli_reply(&json!({ "data": null })).unwrap().is_none());
+        assert!(opencode_go_cli_reply(&json!({ "data": { "go": null } })).unwrap().is_none());
+        assert!(
+            opencode_go_cli_reply(&json!({ "data": { "workspace": { "id": "org_1" }, "budgets": [] } }))
+                .unwrap()
+                .is_none()
+        );
+
+        for unexpected in [
+            json!({}),
+            json!({ "other": 1 }),
+            json!({ "data": {} }),
+            json!({ "data": { "go": "bad" } }),
+            json!({ "data": [] }),
+        ] {
+            assert!(
+                opencode_go_cli_reply(&unexpected).is_err(),
+                "expected Err for {unexpected}"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn opencode_go_from_run_handles_unsupported_vs_real_errors_without_full_path() {
+        use std::os::unix::process::ExitStatusExt;
+
+        let path = Path::new("/opt/custom/bin/opencode");
+        let output = |code: i32, stderr: &[u8]| CommandOutput {
+            stdout: Vec::new(),
+            stderr: stderr.to_vec(),
+            status: std::process::ExitStatus::from_raw(code << 8),
+        };
+
+        assert!(opencode_go_from_run(Ok(output(1, b"HTTP 404 Not Found\n")), path).unwrap().is_none());
+        assert!(opencode_go_from_run(Ok(output(1, b"ERROR\n  Unknown subcommand: api\n")), path)
+            .unwrap()
+            .is_none());
+
+        let server_err = opencode_go_from_run(
+            Ok(output(1, b"OpenCode Go usage is unavailable: HTTP 503\n")),
+            path,
+        )
+        .unwrap_err();
+        assert_eq!(server_err, "opencode: OpenCode Go usage is unavailable: HTTP 503");
+        assert!(!server_err.contains("/opt/custom/bin"), "{server_err}");
+
+        let empty_err = opencode_go_from_run(Ok(output(2, b"")), path).unwrap_err();
+        assert!(empty_err.starts_with("opencode exited with "), "{empty_err}");
+        assert!(!empty_err.contains("/opt/custom/bin"), "{empty_err}");
+
+        let timeout_err = opencode_go_from_run(
+            Err(RunError::TimedOut {
+                message: "/opt/custom/bin/opencode took longer than 15s".into(),
+                stderr: Vec::new(),
+            }),
+            path,
+        )
+        .unwrap_err();
+        assert_eq!(timeout_err, "opencode took longer than 15s");
+
+        let spawn_err = opencode_go_from_run(
+            Err(RunError::Failed("could not run /opt/custom/bin/opencode: denied".into())),
+            path,
+        )
+        .unwrap_err();
+        assert_eq!(spawn_err, "could not run opencode: denied");
     }
 
     #[cfg(unix)]
@@ -1867,14 +2101,50 @@ mod opencode_go_tests {
 
     #[cfg(unix)]
     #[test]
-    fn find_opencode_skips_non_executable_and_uses_fallbacks() {
+    fn opencode_go_cli_skips_v1_cli() {
+        let dir = ProbeDir::create().unwrap();
+        let script = fake_opencode_script(
+            &dir,
+            "if [ \"$1\" = \"--version\" ]; then echo '1.4.2'; exit 0; fi\necho 'unexpected call' >&2; exit 1",
+        );
+        assert!(opencode_go_cli(&script).unwrap().is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn opencode_go_cli_runs_in_probe_dir_with_autoupdate_disabled() {
+        let dir = ProbeDir::create().unwrap();
+        let script = fake_opencode_script(
+            &dir,
+            concat!(
+                "case \"$PWD\" in *copia-probe-*) ;; *) echo \"bad pwd: $PWD\" >&2; exit 1;; esac\n",
+                "if [ \"$OPENCODE_DISABLE_AUTOUPDATE\" != \"true\" ]; then echo 'autoupdate not disabled' >&2; exit 1; fi\n",
+                "if [ \"$1\" = \"--version\" ]; then echo 'opencode v2.4.1'; exit 0; fi\n",
+                "printf '{\"data\":{\"go\":null}}'",
+            ),
+        );
+        assert!(opencode_go_cli(&script).unwrap().is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn opencode_go_cli_reports_missing_data_as_error() {
+        let dir = ProbeDir::create().unwrap();
+        let script = fake_opencode(&dir, &json!({}));
+        assert_eq!(opencode_go_cli(&script).unwrap_err(), "unexpected opencode reply");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn find_opencode_skips_non_executable_validates_override_and_uses_fallbacks() {
         use std::os::unix::fs::PermissionsExt;
 
         let dir = ProbeDir::create().unwrap();
+        let home = dir.0.join("home");
         let bad = dir.0.join("bad");
         let good = dir.0.join("good");
         let fallback_dir = dir.0.join("fallback");
-        for folder in [&bad, &good, &fallback_dir] {
+        for folder in [&home, &bad, &good, &fallback_dir, &home.join("bin")] {
             std::fs::create_dir_all(folder).unwrap();
         }
 
@@ -1888,7 +2158,7 @@ mod opencode_go_tests {
 
         let path_env = std::env::join_paths([&bad, &good]).unwrap();
         assert_eq!(
-            find_opencode_in(Some(path_env.as_os_str()), &[]),
+            find_opencode_in(None, Some(path_env.as_os_str()), Some(&home), &[]).unwrap(),
             Some(std::fs::canonicalize(&exec).unwrap())
         );
 
@@ -1897,15 +2167,59 @@ mod opencode_go_tests {
         std::fs::set_permissions(&fallback, std::fs::Permissions::from_mode(0o755)).unwrap();
         let bad_path = std::env::join_paths([&bad]).unwrap();
         assert_eq!(
-            find_opencode_in(Some(bad_path.as_os_str()), std::slice::from_ref(&fallback)),
+            find_opencode_in(None, Some(bad_path.as_os_str()), Some(&home), std::slice::from_ref(&fallback))
+                .unwrap(),
             Some(std::fs::canonicalize(&fallback).unwrap())
         );
 
         assert_eq!(
-            find_opencode_in(Some(path_env.as_os_str()), &[fallback]),
+            find_opencode_in(None, Some(path_env.as_os_str()), Some(&home), &[fallback]).unwrap(),
             Some(std::fs::canonicalize(&exec).unwrap())
         );
-        assert_eq!(find_opencode_in(None, &[]), None);
+        assert_eq!(find_opencode_in(None, None, Some(&home), &[]).unwrap(), None);
+
+        // OPENCODE_CLI_PATH override validation & ~ expansion.
+        let missing = find_opencode_in(
+            Some(std::ffi::OsStr::new("~/bin/missing-opencode")),
+            Some(path_env.as_os_str()),
+            Some(&home),
+            &[],
+        );
+        assert_eq!(missing.unwrap_err(), "OPENCODE_CLI_PATH does not point to opencode");
+
+        let non_exec_override =
+            find_opencode_in(Some(non_exec.as_os_str()), None, Some(&home), &[]);
+        assert_eq!(non_exec_override.unwrap_err(), "OPENCODE_CLI_PATH does not point to opencode");
+
+        let home_opencode = home.join("bin/opencode");
+        std::fs::write(&home_opencode, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&home_opencode, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(
+            find_opencode_in(Some(std::ffi::OsStr::new("~/bin/opencode")), None, Some(&home), &[])
+                .unwrap(),
+            Some(std::fs::canonicalize(&home_opencode).unwrap())
+        );
+
+        // Multi-name PATH matching (e.g. opencode.exe before opencode.cmd on Windows).
+        let npm_dir = dir.0.join("npm");
+        std::fs::create_dir_all(&npm_dir).unwrap();
+        let cmd_shim = npm_dir.join("opencode.cmd");
+        std::fs::write(&cmd_shim, "@echo off\n").unwrap();
+        std::fs::set_permissions(&cmd_shim, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let npm_path = std::env::join_paths([&npm_dir]).unwrap();
+        assert_eq!(
+            find_cli_in(
+                "OPENCODE_CLI_PATH",
+                "opencode",
+                None,
+                &["opencode.exe", "opencode.cmd"],
+                Some(npm_path.as_os_str()),
+                Some(&home),
+                &[],
+            )
+            .unwrap(),
+            Some(std::fs::canonicalize(&cmd_shim).unwrap())
+        );
     }
 }
 

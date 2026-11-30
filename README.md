@@ -156,6 +156,9 @@ says plainly what has and has not been checked.
   do, please [say how it went](https://github.com/potpiemuncher/copia/issues/new/choose).
 - **macOS on Intel:** the download is a universal build, but it has only been
   run on Apple silicon.
+- **OpenCode Go direct HTTP path:** only the `opencode` v2 CLI path has been
+  run against a live account; `OPENCODE_API_KEY` and legacy `auth.json` HTTP
+  fetches have not been live-tested.
 
 **Known problems**
 
@@ -177,7 +180,7 @@ is sent only to the vendor it belongs to.
 | Claude | macOS Keychain item `Claude Code-credentials`, else `~/.claude/.credentials.json`. Each extra config folder: item `Claude Code-credentials-<8 hex of SHA-256 of the folder>`, else `<folder>/.credentials.json` | `api.anthropic.com/api/oauth/usage` |
 | Codex / ChatGPT | `~/.codex/auth.json` (or `$CODEX_HOME`) | `chatgpt.com/backend-api/wham/usage` |
 | Antigravity | Runs the signed-in `agy` CLI: `$ANTIGRAVITY_CLI_PATH`, else `PATH`, else `/opt/homebrew/bin`, `/usr/local/bin` or `~/.local/bin` (Windows: `%LOCALAPPDATA%\agy\bin\agy.exe`). Runs it only if there is a sign-in: `$AGY_ADC_AUTH` or `enableAdc` in `~/.gemini/config/config.json`, else on macOS the Keychain item `gemini` / account `antigravity` (only whether it exists; its secret is not read, so this does not prompt), else (Linux, Windows, or no Keychain) `~/.gemini/antigravity-cli/cache/onboarding.json` | `agy -p /usage --output-format json` |
-| OpenCode Go | `$OPENCODE_API_KEY`, else the signed-in `opencode` CLI (v2), else `~/.local/share/opencode/auth.json` | `opencode api get /api/experimental/usage/limits`, or `opencode.ai/inference/go/v1/usage` |
+| OpenCode Go | `$OPENCODE_API_KEY`, else the signed-in `opencode` CLI (v2: `$OPENCODE_CLI_PATH`, else `PATH`, else `/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin`, `~/.opencode/bin` or `~/.bun/bin`; Windows: `%LOCALAPPDATA%\Programs\opencode\opencode.exe`, `%USERPROFILE%\.opencode\bin\opencode.exe`, `%USERPROFILE%\.bun\bin\opencode.exe` or `%APPDATA%\npm\opencode.cmd`), else `~/.local/share/opencode/auth.json` | `opencode api get /api/experimental/usage/limits`, or `opencode.ai/inference/go/v1/usage` |
 
 Things to know:
 
@@ -201,7 +204,10 @@ Things to know:
   Copia follows that documentation. OpenCode v1 kept the Go key in
   `auth.json`; OpenCode v2 keeps credentials in its own store, so Copia asks
   the signed-in `opencode` CLI (`opencode api get
-  /api/experimental/usage/limits`). `OPENCODE_API_KEY` overrides both.
+  /api/experimental/usage/limits`) in a private temporary folder with
+  auto-update disabled (`OPENCODE_DISABLE_AUTOUPDATE=true`). Older `opencode`
+  versions without the v2 CLI are skipped cleanly. `OPENCODE_API_KEY` overrides
+  both.
 - **Not built yet:** OpenCode Zen balance, Cursor, Copilot. Use a
   custom command (below) or send a patch to `src/providers.rs`; a provider is
   one function.

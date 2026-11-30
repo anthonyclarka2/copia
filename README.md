@@ -259,6 +259,9 @@ and Linux Copia runs them only when `config.json` and its folder belong to you
 and cannot be written by group or others (`chmod go-w`); otherwise it skips
 them and says so in the popover.
 
+A custom label that names a whole week (`week`, `wk`, `7d`) or month (`month`,
+`30d`) gets the matching ruler ticks.
+
 ## Build from source
 
 You need [Rust](https://rustup.rs). On Linux also the Tauri system libraries:

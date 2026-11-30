@@ -12,10 +12,14 @@ function tickFractions(label) {
       .split(/[^a-z0-9]+/)
       .filter(Boolean),
   );
-  if (["week", "weeks", "weekly", "wk"].some(word => words.has(word))) {
+  // Labels are the only window information the popover gets. Besides the
+  // obvious names, cover Claude's per-model week windows and day-count labels.
+  const week = ["week", "weeks", "weekly", "wk", "7d", "opus", "sonnet"];
+  const month = ["month", "months", "monthly", "mth", "30d"];
+  if (week.some(word => words.has(word))) {
     return [1, 2, 3, 4, 5, 6].map(day => day / 7);
   }
-  if (["month", "months", "monthly", "mth"].some(word => words.has(word))) {
+  if (month.some(word => words.has(word))) {
     return [7, 14, 21, 28].map(day => day / 30);
   }
   return [];

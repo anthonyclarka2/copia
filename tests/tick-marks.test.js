@@ -11,21 +11,35 @@ const MONTHLY = [0.2333, 0.4667, 0.7, 0.9333];
 const rounded = fractions => fractions.map(f => Number(f.toFixed(4)));
 
 test("weekly labels get one tick per day boundary", () => {
-  for (const label of ["week", "Week", "weekly", "wk", "gemini wk", "other wk"]) {
+  for (const label of [
+    "week",
+    "Week",
+    "weekly",
+    "wk",
+    "gemini wk",
+    "other wk",
+    "7d",
+    "opus",
+    "sonnet",
+  ]) {
     assert.deepEqual(rounded(tickFractions(label)), WEEKLY, label);
   }
 });
 
 test("monthly labels get one tick per week boundary", () => {
-  for (const label of ["month", "Month", "monthly", "mth"]) {
+  for (const label of ["month", "Month", "monthly", "mth", "30d"]) {
     assert.deepEqual(rounded(tickFractions(label)), MONTHLY, label);
   }
 });
 
 test("other quota windows get no ticks", () => {
-  for (const label of ["5h", "day", "opus", "sonnet", "pro", "weekend", ""]) {
+  for (const label of ["5h", "day", "pro", "weekend", "biweekly", ""]) {
     assert.deepEqual(tickFractions(label), [], label);
   }
+});
+
+test("a label naming both windows uses the week ruler", () => {
+  assert.deepEqual(rounded(tickFractions("week / month")), WEEKLY);
 });
 
 test("a missing label gets no ticks", () => {

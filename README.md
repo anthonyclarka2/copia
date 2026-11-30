@@ -129,6 +129,8 @@ Copia stores nothing except an optional settings file (see [Settings](#settings)
   limits is close". On macOS it is a template image that follows the menubar
   colour; elsewhere bars are purple, amber below 50% and red below 20%.
 - Hover the icon for the numbers as text.
+- **The bars have a ruler**: week bars are marked once per day and month bars
+  once per week, so "39% left" also reads as about three days of a week.
 - The popover follows the system light / dark theme, redraws its bars in
   system colours under Windows High Contrast, and exposes each bar to screen
   readers as a meter ("week: 39% left, resets in 3d").
@@ -257,6 +259,9 @@ and Linux Copia runs them only when `config.json` and its folder belong to you
 and cannot be written by group or others (`chmod go-w`); otherwise it skips
 them and says so in the popover.
 
+A custom label that names a whole week (`week`, `wk`, `7d`) or month (`month`,
+`30d`) gets the matching ruler ticks.
+
 ## Build from source
 
 You need [Rust](https://rustup.rs). On Linux also the Tauri system libraries:
@@ -315,7 +320,9 @@ src/icon.rs        draws the tray icon's bars
 ui/index.html      the popover (plain HTML, CSS and JS, no build step)
 ui/style.css       its styles
 ui/app.js          its script (kept out of the HTML for the strict CSP)
+ui/tick-marks.js   day and week ruler positions for the bars
 ui/preview.js      demo stand-in so index.html can be opened in a browser
+tests/tick-marks.test.js   Node tests for those positions
 scripts/make_icons.py   regenerates icons/
 ```
 

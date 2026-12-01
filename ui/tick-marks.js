@@ -6,17 +6,18 @@
 // This file is a plain script for the popover (global `tickFractions`) and a
 // CommonJS module for `node --test` (see tick-marks.test.js).
 function tickFractions(label) {
-  const words = new Set(
-    String(label ?? "")
-      .toLowerCase()
-      .split(/[^a-z0-9]+/)
-      .filter(Boolean),
-  );
-  // Labels are the only window information the popover gets. Besides the
-  // obvious names, cover Claude's per-model week windows and day-count labels.
-  const week = ["week", "weeks", "weekly", "wk", "7d", "opus", "sonnet"];
+  const text = String(label ?? "").toLowerCase().trim();
+  const words = new Set(text.split(/[^a-z0-9]+/).filter(Boolean));
+  // Labels are the only window information the popover gets.
+  const week = ["week", "weeks", "weekly", "wk", "7d"];
   const month = ["month", "months", "monthly", "mth", "30d"];
-  if (week.some(word => words.has(word))) {
+  // Claude's per-model windows are weekly but are labelled by model alone.
+  // Only the whole label counts, so a custom "sonnet 5h" is not a week.
+  const weekLabels = ["opus", "sonnet"];
+  // "2 weeks", "3 months": a span of several is not one week or one month.
+  const several = /\b(\d+)\s*(weeks?|wks?|months?|mths?)\b/.exec(text);
+  if (several && Number(several[1]) !== 1) return [];
+  if (weekLabels.includes(text) || week.some(word => words.has(word))) {
     return [1, 2, 3, 4, 5, 6].map(day => day / 7);
   }
   if (month.some(word => words.has(word))) {

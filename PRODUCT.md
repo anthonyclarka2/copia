@@ -70,15 +70,17 @@ of providers.
   fetch fails shows its error in place of its bars.
 - Each quota has a short label ("5h", "week", "pro"), a used fraction and an
   optional reset time. Bars show what is *left*. Week bars carry a tick per
-  day, month bars a tick per week, so a fill can also be read in days or weeks.
+  seventh, month bars a tick per week of a thirty-day month, so a fill can
+  also be read as days' or weeks' even share of the quota (not as time left).
 - The tray icon shows one bar per provider: what is left of its tightest quota.
   On macOS it is a template image tinted by the system; elsewhere bars are
   coloured by level.
 - Terminology: "provider" (a tool/vendor), "quota" (one window of one
   provider), "left" / "remaining" for the fraction shown.
 - Not built: OpenCode Zen balance, Cursor, Copilot.
-- No built-in provider is flagged experimental today; all four have been run
-  against live accounts.
+- No built-in provider is flagged experimental today: each of the four has
+  been run against a live account by at least one path (see Status for the
+  paths that have not).
 - Known gap: on macOS the popover does not appear over another app's
   fullscreen Space.
 - Undecided: whether Copia ever refreshes expired tokens itself; whether it

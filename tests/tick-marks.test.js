@@ -21,6 +21,10 @@ test("weekly labels get one tick per day boundary", () => {
     "7d",
     "opus",
     "sonnet",
+    "Opus",
+    " sonnet ",
+    "1 week",
+    "sonnet week",
   ]) {
     assert.deepEqual(rounded(tickFractions(label)), WEEKLY, label);
   }
@@ -33,7 +37,20 @@ test("monthly labels get one tick per week boundary", () => {
 });
 
 test("other quota windows get no ticks", () => {
-  for (const label of ["5h", "day", "pro", "weekend", "biweekly", ""]) {
+  for (const label of [
+    "5h",
+    "day",
+    "pro",
+    "weekend",
+    "biweekly",
+    "",
+    // A model name inside a longer label is not Claude's weekly window.
+    "sonnet 5h",
+    "opus daily",
+    // Several weeks or months are not one.
+    "2 weeks",
+    "3 months",
+  ]) {
     assert.deepEqual(tickFractions(label), [], label);
   }
 });

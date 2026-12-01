@@ -129,8 +129,10 @@ Copia stores nothing except an optional settings file (see [Settings](#settings)
   limits is close". On macOS it is a template image that follows the menubar
   colour; elsewhere bars are purple, amber below 50% and red below 20%.
 - Hover the icon for the numbers as text.
-- **The bars have a ruler**: week bars are marked once per day and month bars
-  once per week, so "39% left" also reads as about three days of a week.
+- **The bars have a ruler**: week bars are marked in sevenths and month bars
+  at each week of a thirty-day month, so "39% left" also reads as a little
+  under three days' even share of the week's quota. The marks measure quota,
+  not time: when the quota resets is the line under the bar.
 - The popover follows the system light / dark theme, redraws its bars in
   system colours under Windows High Contrast, and exposes each bar to screen
   readers as a meter ("week: 39% left, resets in 3d").
@@ -161,6 +163,12 @@ says plainly what has and has not been checked.
 - **OpenCode Go direct HTTP path:** only the `opencode` v2 CLI path has been
   run against a live account; `OPENCODE_API_KEY` and legacy `auth.json` HTTP
   fetches have not been live-tested.
+- **OpenCode Go connected by API key only:** the CLI path was run with an
+  OpenCode account sign-in. Whether `opencode` reports Go usage when Go was
+  connected inside it with only an API key has not been checked; if no bars
+  appear, set `OPENCODE_API_KEY`.
+- **`opencode.cmd` on Windows:** an npm-installed `opencode` is looked for
+  but, like the rest of Windows, has not been run.
 
 **Known problems**
 
@@ -202,6 +210,11 @@ Things to know:
   `open`/`xdg-open` stubs as a backstop; Windows has not been live-tested).
   Copia stops `agy` as soon as it asks for a sign-in rather than letting it
   wait for a code.
+- For Antigravity and OpenCode v2, Copia never reads or writes the
+  credential itself: it runs the vendor's own CLI (`agy`, `opencode`) and
+  reads the answer.
+  Those CLIs look after their own sign-in and may renew it while answering,
+  as they do whenever you use them.
 - OpenCode Go is the one provider with a vendor-documented usage endpoint, and
   Copia follows that documentation. OpenCode v1 kept the Go key in
   `auth.json`; OpenCode v2 keeps credentials in its own store, so Copia asks
@@ -209,7 +222,8 @@ Things to know:
   /api/experimental/usage/limits`) in a private temporary folder with
   auto-update disabled (`OPENCODE_DISABLE_AUTOUPDATE=true`). Older `opencode`
   versions without the v2 CLI are skipped cleanly. `OPENCODE_API_KEY` overrides
-  both.
+  both. If `OPENCODE_CLI_PATH` is set but does not point to `opencode`, Copia
+  says so and does not fall back to `auth.json`.
 - **Not built yet:** OpenCode Zen balance, Cursor, Copilot. Use a
   custom command (below) or send a patch to `src/providers.rs`; a provider is
   one function.
@@ -259,8 +273,9 @@ and Linux Copia runs them only when `config.json` and its folder belong to you
 and cannot be written by group or others (`chmod go-w`); otherwise it skips
 them and says so in the popover.
 
-A custom label that names a whole week (`week`, `wk`, `7d`) or month (`month`,
-`30d`) gets the matching ruler ticks.
+A custom label that names one whole week (`week`, `weekly`, `wk`, `7d`) or
+month (`month`, `monthly`, `mth`, `30d`) as a word of its own gets the matching
+ruler ticks; "2 weeks" or "weekend" does not.
 
 ## Build from source
 

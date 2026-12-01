@@ -1143,9 +1143,12 @@ fn opencode_go_cli(path: &Path) -> Fetched {
     let path_str = path.to_string_lossy().into_owned();
 
     // Older `opencode` releases (< v2) lack `api get /api/experimental/usage/limits`;
-    // skip them cleanly instead of surfacing a CLI usage error.
+    // skip them cleanly instead of surfacing a CLI usage error. Only an answer
+    // that is not a v2 version skips: a probe that could not run or timed out
+    // says nothing about the version, and treating it as "old" would make a
+    // signed-in provider vanish for that refresh.
     let version_cmd = [path_str.clone(), "--version".into()];
-    let version_ok = run_limited_with(
+    let version = run_limited_with(
         &version_cmd,
         OPENCODE_VERSION_TIMEOUT,
         own_group,
@@ -1153,11 +1156,8 @@ fn opencode_go_cli(path: &Path) -> Fetched {
         Some(&probe.0),
         false,
         None,
-    )
-    .is_ok_and(|out| {
-        out.status.success() && opencode_is_v2_or_newer(&String::from_utf8_lossy(&out.stdout))
-    });
-    if !version_ok {
+    );
+    if !opencode_version_probe(version, path)? {
         return Ok(None);
     }
 
@@ -1170,6 +1170,35 @@ fn opencode_go_cli(path: &Path) -> Fetched {
     let result =
         run_limited_with(&command, CUSTOM_TIMEOUT, own_group, &env, Some(&probe.0), true, None);
     opencode_go_from_run(result, path)
+}
+
+/// Whether the `opencode --version` run shows a v2 (or newer) CLI. `Err` when
+/// the probe itself did not finish, so the popover shows the failure.
+fn opencode_version_probe(
+    result: Result<CommandOutput, RunError>,
+    path: &Path,
+) -> Result<bool, String> {
+    match result {
+        Ok(out) => Ok(out.status.success()
+            && opencode_is_v2_or_newer(&String::from_utf8_lossy(&out.stdout))),
+        Err(RunError::TimedOut { .. }) => Err(format!(
+            "opencode --version took longer than {}s",
+            OPENCODE_VERSION_TIMEOUT.as_secs()
+        )),
+        Err(RunError::Failed(msg)) | Err(RunError::Interrupted(msg)) => {
+            Err(opencode_strip_path(&msg, path))
+        }
+    }
+}
+
+/// Error text names the CLI as "opencode", not by where it is installed.
+fn opencode_strip_path(text: &str, path: &Path) -> String {
+    let path_str = path.to_string_lossy();
+    if path_str.is_empty() {
+        text.to_string()
+    } else {
+        text.replace(path_str.as_ref(), "opencode")
+    }
 }
 
 fn opencode_is_v2_or_newer(output: &str) -> bool {
@@ -1204,11 +1233,19 @@ fn opencode_is_v2_or_newer(output: &str) -> bool {
     let Some(minor) = segments.next() else {
         return false;
     };
-    !minor.is_empty() && minor.bytes().all(|b| b.is_ascii_digit()) && major >= 2
+    // The minor part starts with a number; a pre-release tag may follow it
+    // ("2.0-beta.1").
+    minor.as_bytes().first().is_some_and(u8::is_ascii_digit) && major >= 2
 }
 
 fn opencode_cli_unsupported(stderr: &str) -> bool {
     let lower = stderr.to_ascii_lowercase();
+    // "HTTP 404 Not Found" is what a v2 CLI prints (exit 1) for a route its
+    // server does not have, so a v2 release from before the usage route
+    // existed lands here. That also means a later rename of the route hides
+    // the provider instead of reporting an error; the two cannot be told
+    // apart from the reply, and an error card for every user of an older v2
+    // is the worse outcome.
     [
         "http 404",
         "unknown command",
@@ -1222,14 +1259,6 @@ fn opencode_cli_unsupported(stderr: &str) -> bool {
 }
 
 fn opencode_go_from_run(result: Result<CommandOutput, RunError>, path: &Path) -> Fetched {
-    let path_str = path.to_string_lossy();
-    let strip_path = |msg: String| {
-        if path_str.is_empty() {
-            msg
-        } else {
-            msg.replace(path_str.as_ref(), "opencode")
-        }
-    };
     match result {
         Ok(out) if out.status.success() => {
             let reply: Value = serde_json::from_slice(&out.stdout)
@@ -1241,6 +1270,7 @@ fn opencode_go_from_run(result: Result<CommandOutput, RunError>, path: &Path) ->
             if opencode_cli_unsupported(&stderr) {
                 return Ok(None);
             }
+            let stderr = opencode_strip_path(&stderr, path);
             let detail: String = stderr.split_whitespace().collect::<Vec<_>>().join(" ");
             let detail: String = detail.chars().take(120).collect();
             if detail.is_empty() {
@@ -1252,7 +1282,9 @@ fn opencode_go_from_run(result: Result<CommandOutput, RunError>, path: &Path) ->
         Err(RunError::TimedOut { .. }) => {
             Err(format!("opencode took longer than {}s", CUSTOM_TIMEOUT.as_secs()))
         }
-        Err(RunError::Failed(msg)) | Err(RunError::Interrupted(msg)) => Err(strip_path(msg)),
+        Err(RunError::Failed(msg)) | Err(RunError::Interrupted(msg)) => {
+            Err(opencode_strip_path(&msg, path))
+        }
     }
 }
 
@@ -1989,10 +2021,10 @@ mod opencode_go_tests {
 
     #[test]
     fn opencode_version_check_accepts_v2_and_rejects_v1_or_unrelated() {
-        for ok in ["opencode v2.4.1\n", "opencode 2.0.0", "v2.4.1", "2.4.1", "opencode v3.0.0-rc.1"] {
+        for ok in ["opencode v2.4.1\n", "opencode 2.0.0", "v2.4.1", "2.4.1", "opencode v3.0.0-rc.1", "opencode v2.0-beta.1"] {
             assert!(opencode_is_v2_or_newer(ok), "expected v2+ for {ok:?}");
         }
-        for bad in ["1.4.2", "opencode v1.9.0", "0.15.0", "other-tool 2.4.1", "", "opencode"] {
+        for bad in ["1.4.2", "opencode v1.9.0", "0.15.0", "other-tool 2.4.1", "", "opencode", "2", "2.x"] {
             assert!(!opencode_is_v2_or_newer(bad), "expected non-v2 for {bad:?}");
         }
     }
@@ -2028,6 +2060,40 @@ mod opencode_go_tests {
 
     #[cfg(unix)]
     #[test]
+    fn opencode_version_probe_skips_old_clis_but_reports_a_probe_that_did_not_finish() {
+        use std::os::unix::process::ExitStatusExt;
+
+        let path = Path::new("/opt/custom/bin/opencode");
+        let output = |code: i32, stdout: &[u8]| CommandOutput {
+            stdout: stdout.to_vec(),
+            stderr: Vec::new(),
+            status: std::process::ExitStatus::from_raw(code << 8),
+        };
+
+        assert_eq!(opencode_version_probe(Ok(output(0, b"opencode v2.4.3\n")), path), Ok(true));
+        // An answer that is not a v2 version: skip quietly.
+        assert_eq!(opencode_version_probe(Ok(output(0, b"1.14.2\n")), path), Ok(false));
+        assert_eq!(opencode_version_probe(Ok(output(0, b"")), path), Ok(false));
+        assert_eq!(opencode_version_probe(Ok(output(1, b"2.4.3\n")), path), Ok(false));
+
+        // No answer at all: an error, not "not set up".
+        let timed_out = opencode_version_probe(
+            Err(RunError::TimedOut {
+                message: "/opt/custom/bin/opencode took longer than 5s".into(),
+                stderr: Vec::new(),
+            }),
+            path,
+        );
+        assert_eq!(timed_out, Err("opencode --version took longer than 5s".into()));
+        let failed = opencode_version_probe(
+            Err(RunError::Failed("could not run /opt/custom/bin/opencode: denied".into())),
+            path,
+        );
+        assert_eq!(failed, Err("could not run opencode: denied".into()));
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn opencode_go_from_run_handles_unsupported_vs_real_errors_without_full_path() {
         use std::os::unix::process::ExitStatusExt;
 
@@ -2050,6 +2116,14 @@ mod opencode_go_tests {
         .unwrap_err();
         assert_eq!(server_err, "opencode: OpenCode Go usage is unavailable: HTTP 503");
         assert!(!server_err.contains("/opt/custom/bin"), "{server_err}");
+
+        // A runtime error that names the binary does not show where it lives.
+        let named_err = opencode_go_from_run(
+            Ok(output(1, b"/opt/custom/bin/opencode: database is locked\n")),
+            path,
+        )
+        .unwrap_err();
+        assert_eq!(named_err, "opencode: opencode: database is locked");
 
         let empty_err = opencode_go_from_run(Ok(output(2, b"")), path).unwrap_err();
         assert!(empty_err.starts_with("opencode exited with "), "{empty_err}");
